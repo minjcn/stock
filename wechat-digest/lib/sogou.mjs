@@ -7,6 +7,20 @@ const SOGOU_VERTICAL = 'https://www.sogou.com/iweixin?tab=weixin_vertical&query=
 
 export class SourceBlocked extends Error {}
 
+/** launchd 环境下 Chrome 冷启动可能较慢，渲染失败（超时）时重试几次 */
+async function dumpDomWithRetry(url, opts = {}, attempts = 3, gapMs = 4000) {
+  let lastErr;
+  for (let i = 1; i <= attempts; i++) {
+    try {
+      return await dumpDom(url, { timeoutMs: 60000, ...opts });
+    } catch (err) {
+      lastErr = err;
+      if (i < attempts) await new Promise((r) => setTimeout(r, gapMs));
+    }
+  }
+  throw lastErr;
+}
+
 /** 搜狗卡片：<div class="result-card-wrap"> … <a href="mp.weixin.qq.com/s?...">标题</a> … 公众号 日期 */
 function parseCards(html) {
   const chunks = String(html).split('result-card-wrap');
@@ -31,7 +45,7 @@ function parseCards(html) {
  */
 export async function searchAccountArticles(accountName, opts = {}) {
   const url = SOGOU_VERTICAL + encodeURIComponent(accountName);
-  const { html } = await dumpDom(url, { virtualTimeMs: 12000, ...opts });
+  const { html } = await dumpDomWithRetry(url, { virtualTimeMs: 12000, ...opts });
 
   if (/\/captcha\//.test(html) && /antip=/.test(html)) {
     throw new SourceBlocked('sogou captcha page');
@@ -61,13 +75,28 @@ export async function searchAccountArticles(accountName, opts = {}) {
   return items;
 }
 
+/** 用 __biz/mid/idx/sn 拼永久链接 */
+function canonicalLink(meta) {
+  const biz = meta('biz');
+  const mid = meta('mid');
+  const idx = meta('idx');
+  const sn = meta('sn');
+  if (!biz || !mid || !sn) return '';
+  return `https://mp.weixin.qq.com/s?__biz=${encodeURIComponent(biz)}&mid=${mid}&idx=${idx || 1}&sn=${sn}`;
+}
+
 /** 卡片文本 → 去掉标题/公众号/日期后的摘要片段 */
 function snippetOf(flat, title, accountName) {
   let t = flat;
   if (title) t = t.replace(title, ' ');
   t = t.replace(accountName, ' ');
   t = t.replace(/20\d{2}-\d{2}-\d{2}/, ' ');
-  return t.replace(/\s+/g, ' ').trim().replace(/…+$/, '').slice(0, 180);
+  // 卡片切分可能截断标签，残留的 HTML 属性/尖括号一并清掉
+  t = t.replace(/[a-z-]+="[^"]*"/gi, ' ');
+  t = t.replace(/[<>]/g, ' ');
+  t = t.replace(/\{\s*\}|\{\s*"/g, ' ');
+  t = t.replace(/\s+/g, ' ').trim().replace(/…+$/, '');
+  return t.slice(0, 120).trim();
 }
 
 /** 文章正文（#js_content）与元信息 */
@@ -77,6 +106,10 @@ export function parseArticle(html) {
   const timeMatch = html.match(/id="publish_time"[^>]*>([\s\S]*?)<\/em>/i);
   const bodyMatch = html.match(/<div[^>]*id="js_content"[^>]*>([\s\S]*?)<\/div>\s*(?:<script|<div[^>]*id="js_pc_qr_code")/i);
   const ogMatch = html.match(/<meta[^>]*property="og:url"[^>]*content="([^"]*)"/i);
+  const meta = (name) => {
+    const m = html.match(new RegExp(`var\\s+${name}\\s*=\\s*[\"']([^\"']+)[\"']`));
+    return m ? m[1] : '';
+  };
 
   const clean = (s) => htmlToText(s || '').replace(/\s+/g, ' ').trim();
   const body = bodyMatch ? htmlToText(bodyMatch[1]) : '';
@@ -85,7 +118,7 @@ export function parseArticle(html) {
     account: clean(accountMatch && accountMatch[1]),
     publishedText: clean(timeMatch && timeMatch[1]),
     text: body,
-    canonicalUrl: ogMatch ? decodeEntities(ogMatch[1]) : '',
+    canonicalUrl: canonicalLink(meta) || (ogMatch ? decodeEntities(ogMatch[1]) : ''),
   };
 }
 
@@ -97,11 +130,12 @@ export async function readArticle(href, { attempts = 4, gapMs = 6000, ...opts } 
   try {
     const page = await readPageViaCdp(href, { timeoutMs: 70000, bodyTimeoutMs: 18000 });
     if (page.hasBody && page.text) {
+      const fromVars = canonicalLink((n) => page[n] || '');
       return {
         title: page.title,
         account: page.account,
         publishedText: page.publishedText,
-        canonicalUrl: page.canonicalUrl,
+        canonicalUrl: fromVars || page.canonicalUrl,
         text: page.text.replace(/\u00a0/g, ' ').replace(/\n{3,}/g, '\n\n').trim(),
       };
     }

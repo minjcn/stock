@@ -14,8 +14,5 @@ fi
 
 export PATH="$(dirname "$NODE_BIN"):/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 export HOME="${HOME:-/Users/$(id -un)}"
-LOG_DIR="$HOME/.dsh/state/wechat-digest/logs"
-mkdir -p "$LOG_DIR"
-
-"$NODE_BIN" "$HERE/digest.mjs" "$@" >>"$LOG_DIR/launchd.out.log" 2>&1
-exit $?
+mkdir -p "$HOME/.dsh/state/wechat-digest/logs"
+exec "$NODE_BIN" "$HERE/digest.mjs" "$@"

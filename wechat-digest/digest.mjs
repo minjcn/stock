@@ -63,6 +63,11 @@ function articleKey(article) {
   return `${article.publishedText || ''}|${article.title}`.replace(/\s+/g, ' ').slice(0, 160);
 }
 
+/** 搜狗签名直链会过期，只有带 __biz+sn 的永久链接才展示 */
+function isPermanentLink(url) {
+  return Boolean(url && /[?&]__biz=/.test(url) && /[?&]sn=[0-9a-f]{16,}/i.test(url));
+}
+
 function compose({ articles, quietNote }) {
   const now = new Date();
   const head = `**${config.accountName} · ${fmtMonthDay(now)} 日报**`;
@@ -79,7 +84,7 @@ function compose({ articles, quietNote }) {
   articles.forEach((a, i) => {
     const when = a.published ? `${fmtMonthDay(a.published)} ${pad(a.published.getHours())}:${pad(a.published.getMinutes())}` : '';
     parts.push('', `**${i + 1}）${a.title}**${when ? `（${when}）` : ''}`, '', a.summary);
-    if (a.canonicalUrl) parts.push('', `原文：${a.canonicalUrl}`);
+    if (isPermanentLink(a.canonicalUrl)) parts.push('', `原文：${a.canonicalUrl}`);
   });
   parts.push('', '> 摘要由 AI 生成，仅供速览；投资判断请回到原文。');
   return parts.join('\n');

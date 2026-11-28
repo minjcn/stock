@@ -101,7 +101,11 @@ export async function readPageViaCdp(url, { timeoutMs = 75000, bodyTimeoutMs = 2
     } catch {
       /* ignore */
     }
-    rmSync(profile, { recursive: true, force: true });
+    try {
+      rmSync(profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+    } catch {
+      /* 临时目录残留不影响结果 */
+    }
   };
 
   const deadline = Date.now() + timeoutMs;
@@ -167,6 +171,10 @@ export async function readPageViaCdp(url, { timeoutMs = 75000, bodyTimeoutMs = 2
             account: t('#js_name').replace(/\\s+/g, ' ').trim(),
             publishedText: t('#publish_time').replace(/\\s+/g, ' ').trim(),
             canonicalUrl: (document.querySelector('meta[property="og:url"]')?.content || ''),
+            biz: (window.__biz || (window.biz) || ''),
+            mid: (window.mid || ''),
+            idx: (window.idx || ''),
+            sn: (window.sn || ''),
             text,
             hasBody: Boolean(body),
           };
@@ -179,6 +187,7 @@ export async function readPageViaCdp(url, { timeoutMs = 75000, bodyTimeoutMs = 2
     return res.result?.value || {};
   })();
 
+  work.catch(() => {}); // race 已结算后 work 仍可能拒绝，吞掉避免 unhandledRejection
   try {
     return await Promise.race([work, guard]);
   } finally {
