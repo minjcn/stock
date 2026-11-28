@@ -1,6 +1,7 @@
 // 搜狗微信垂搜解析 + 公众号文章抽取（基于 Chrome --dump-dom 的 HTML）。
 
 import { dumpDom, htmlToText, decodeEntities, BrowserFetchError } from './chrome.mjs';
+import { readPageViaCdp } from './cdpread.mjs';
 
 const SOGOU_VERTICAL = 'https://www.sogou.com/iweixin?tab=weixin_vertical&query=';
 
@@ -49,10 +50,24 @@ export async function searchAccountArticles(accountName, opts = {}) {
     const title = (card.title || flat).slice(0, 120);
     if (seenTitles.has(title)) continue;
     seenTitles.add(title);
-    items.push({ href: card.href, title, date: dateMatch ? dateMatch[1] : null });
+    items.push({
+      href: card.href,
+      title,
+      date: dateMatch ? dateMatch[1] : null,
+      snippet: snippetOf(flat, title, accountName),
+    });
   }
   if (!items.length && !cards.length) throw new SourceBlocked('sogou returned no wechat results');
   return items;
+}
+
+/** 卡片文本 → 去掉标题/公众号/日期后的摘要片段 */
+function snippetOf(flat, title, accountName) {
+  let t = flat;
+  if (title) t = t.replace(title, ' ');
+  t = t.replace(accountName, ' ');
+  t = t.replace(/20\d{2}-\d{2}-\d{2}/, ' ');
+  return t.replace(/\s+/g, ' ').trim().replace(/…+$/, '').slice(0, 180);
 }
 
 /** 文章正文（#js_content）与元信息 */
@@ -78,6 +93,22 @@ export function parseArticle(html) {
  * 读取一篇文章。mp.weixin 的「环境异常」验证是抽样式的，隔几秒重进通常能过，故带重试。
  */
 export async function readArticle(href, { attempts = 4, gapMs = 6000, ...opts } = {}) {
+  // 1) CDP（真实时间推进）优先
+  try {
+    const page = await readPageViaCdp(href, { timeoutMs: 70000, bodyTimeoutMs: 18000 });
+    if (page.hasBody && page.text) {
+      return {
+        title: page.title,
+        account: page.account,
+        publishedText: page.publishedText,
+        canonicalUrl: page.canonicalUrl,
+        text: page.text.replace(/\u00a0/g, ' ').replace(/\n{3,}/g, '\n\n').trim(),
+      };
+    }
+  } catch {
+    /* 落到 dump-dom 兜底 */
+  }
+
   let lastErr;
   for (let i = 1; i <= attempts; i++) {
     try {

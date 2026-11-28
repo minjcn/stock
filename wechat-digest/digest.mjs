@@ -65,7 +65,7 @@ function articleKey(article) {
 
 function compose({ articles, quietNote }) {
   const now = new Date();
-  const head = `**${config.accountName} · ${fmtMonthDay(now)} 21:00 日报**`;
+  const head = `**${config.accountName} · ${fmtMonthDay(now)} 日报**`;
   if (!articles.length) {
     return [
       head,
@@ -155,12 +155,39 @@ async function main() {
   try {
     result = await collect();
   } catch (err) {
-    if (err instanceof SourceBlocked) {
-      log(`来源被拦截（${err.message}），60 秒后重试一次`);
-      await new Promise((r) => setTimeout(r, 60000));
+    if (!(err instanceof SourceBlocked)) throw err;
+    log(`来源被拦截（${err.message}），60 秒后重试一次`);
+    await new Promise((r) => setTimeout(r, 60000));
+    try {
       result = await collect();
-    } else {
-      throw err;
+    } catch (err2) {
+      if (!(err2 instanceof SourceBlocked)) throw err2;
+      const now = new Date();
+      const mins = now.getHours() * 60 + now.getMinutes();
+      const todayKey = fmtDate(now);
+      if (mins >= 21 * 60 + 25 && state.lastBlockedNoticeDate !== todayKey) {
+        const note = [
+          `**${config.accountName} · ${fmtMonthDay(now)} 日报**`,
+          '',
+          `今晚抓取被搜狗拦截（${err2.message}），没能读到「${config.accountName}」的最新文章。`,
+          '可以在微信里直接打开公众号查看；明晚 21:00 会继续自动抓取。',
+        ].join('\n');
+        if (DRY_RUN) {
+          log('--- dry-run 拦截说明 ---\n' + note);
+        } else {
+          await sendMarkdown({
+            chatId: config.chatId,
+            markdown: note,
+            idempotencyKey: `wxdigest-blocked-${todayKey}`,
+          });
+          state.lastBlockedNoticeDate = todayKey;
+          log('已发送「抓取被拦截」说明');
+        }
+        saveState();
+      }
+      log(`抓取失败，退出：${err2.message}`);
+      process.exitCode = 3;
+      return;
     }
   }
 
@@ -174,8 +201,11 @@ async function main() {
     if (blocked) {
       quietNote = [
         `有更新《${blocked.title}》${blocked.date ? `（${blocked.date}）` : ''}，但正文被微信风控拦截，暂时读不到全文。`,
+        blocked.snippet ? `搜狗摘要：${blocked.snippet}` : '',
         '稍后会自动再试；也可以直接在微信里打开该公众号查看。',
-      ].join('\n');
+      ]
+        .filter(Boolean)
+        .join('\n');
     } else {
       quietNote = latest
         ? `今天没有新文章。索引里最近一篇是 ${latest.date || '未知日期'}《${latest.title}》。`
