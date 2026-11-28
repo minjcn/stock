@@ -1,0 +1,8 @@
+{
+  "accountName": "猎龙阳神",
+  "chatId": "oc_b4bd40a6b7bfc8553f3bc96740bc3f8e",
+  "lookbackHours": 48,
+  "maxArticles": 3,
+  "sendWhenQuiet": true,
+  "summaryMaxChars": 1200
+}
