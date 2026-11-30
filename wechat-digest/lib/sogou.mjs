@@ -26,11 +26,12 @@ function parseCards(html) {
   const chunks = String(html).split('result-card-wrap');
   const cards = [];
   for (const chunk of chunks.slice(1)) {
-    const linkMatch = chunk.match(/href="(https?:\/\/mp\.weixin\.qq\.com\/s\?[^"]+)"/);
+    const trimmed = chunk.startsWith('<') ? chunk : chunk.slice(chunk.indexOf('>') + 1);
+    const linkMatch = trimmed.match(/href="(https?:\/\/mp\.weixin\.qq\.com\/s\?[^"]+)"/);
     if (!linkMatch) continue;
     const href = decodeEntities(linkMatch[1]);
-    const titleMatch = chunk.match(/<a[^>]*href="https?:\/\/mp\.weixin\.qq\.com\/s\?[^"]*"[^>]*>([\s\S]*?)<\/a>/);
-    const text = htmlToText(chunk).replace(/\s+/g, ' ').trim();
+    const titleMatch = trimmed.match(/<a[^>]*href="https?:\/\/mp\.weixin\.qq\.com\/s\?[^"]*"[^>]*>([\s\S]*?)<\/a>/);
+    const text = htmlToText(trimmed).replace(/\s+/g, ' ').trim();
     cards.push({
       href,
       title: titleMatch ? htmlToText(titleMatch[1]).replace(/\s+/g, ' ').trim() : '',
@@ -125,9 +126,9 @@ export function parseArticle(html) {
 /**
  * 读取一篇文章。mp.weixin 的「环境异常」验证是抽样式的，隔几秒重进通常能过，故带重试。
  */
-export async function readArticle(href, { attempts = 4, gapMs = 6000, ...opts } = {}) {
+export async function readArticle(href, { attempts = 4, gapMs = 6000, cdp = true, ...opts } = {}) {
   // 1) CDP（真实时间推进）优先
-  try {
+  if (cdp) try {
     const page = await readPageViaCdp(href, { timeoutMs: 70000, bodyTimeoutMs: 18000 });
     if (page.hasBody && page.text) {
       const fromVars = canonicalLink((n) => page[n] || '');
