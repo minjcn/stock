@@ -7,7 +7,8 @@
 //   node digest.mjs --force       忽略已总结记录，重跑当天
 //   node digest.mjs --verbose     打印更多日志
 
-import { readFileSync, writeFileSync, mkdirSync, appendFileSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, appendFileSync, existsSync, unlinkSync } from 'node:fs';
+import { spawn } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { searchAccountArticles, readArticle, SourceBlocked } from './lib/sogou.mjs';
@@ -88,6 +89,35 @@ function compose({ articles, quietNote }) {
   });
   parts.push('', '> 摘要由 AI 生成，仅供速览；投资判断请回到原文。');
   return parts.join('\n');
+}
+
+/** 正文被风控拦下时，起一个值守任务，稍后自己把全文补发到群里（同一时刻只有一个） */
+function maybeStartFulltextWatcher() {
+  const mins = new Date().getHours() * 60 + new Date().getMinutes();
+  if (mins < 21 * 60 + 20) return;
+  const pidFile = join(stateDir, 'fulltext-watcher.pid');
+  if (existsSync(pidFile)) {
+    const pid = Number(readFileSync(pidFile, 'utf8').trim());
+    try {
+      if (pid) process.kill(pid, 0); // 还活着
+      log('全文值守任务已在运行，不再重复启动');
+      return;
+    } catch {
+      try { unlinkSync(pidFile); } catch {}
+    }
+  }
+  try {
+    const child = spawn(process.execPath, [join(HERE, 'fetch_full.mjs'), '--days', '2', '--watch', '9', '--attempts', '12'], {
+      cwd: HERE,
+      detached: true,
+      stdio: 'ignore',
+    });
+    writeFileSync(pidFile, String(child.pid));
+    child.unref();
+    log(`已启动全文值守任务（pid=${child.pid}，每 9 分钟重试，最多 12 次）`);
+  } catch (err) {
+    log(`启动全文值守任务失败：${err.message}`);
+  }
 }
 
 async function collect() {
@@ -204,6 +234,7 @@ async function main() {
     const latest = result.found[0];
     const blocked = (result.failed || [])[0];
     if (blocked) {
+      if (!DRY_RUN) maybeStartFulltextWatcher();
       quietNote = [
         `有更新《${blocked.title}》${blocked.date ? `（${blocked.date}）` : ''}，但正文被微信风控拦截，暂时读不到全文。`,
         blocked.snippet ? `搜狗摘要：${blocked.snippet}` : '',
