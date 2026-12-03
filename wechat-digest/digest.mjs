@@ -200,12 +200,16 @@ async function main() {
       const now = new Date();
       const mins = now.getHours() * 60 + now.getMinutes();
       const todayKey = fmtDate(now);
-      if (mins >= 21 * 60 + 25 && state.lastBlockedNoticeDate !== todayKey) {
+      const lastNotice = state.lastBlockedNoticeDate;
+      const daysSinceNotice = lastNotice
+        ? Math.round((new Date(todayKey) - new Date(lastNotice)) / 86400000)
+        : 99;
+      if (mins >= 21 * 60 + 25 && daysSinceNotice >= 3) {
         const note = [
           `**${config.accountName} · ${fmtMonthDay(now)} 日报**`,
           '',
-          `今晚抓取被搜狗拦截（${err2.message}），没能读到「${config.accountName}」的最新文章。`,
-          '可以在微信里直接打开公众号查看；明晚 21:00 会继续自动抓取。',
+          `抓取「${config.accountName}」的数据源仍被拦截（${err2.message}），今晚没有新内容可发。`,
+          '搜狗和微信都按 IP 拦截本机请求，重启光猫换个出口 IP 通常就能恢复；也可以把文章正文直接发我。',
         ].join('\n');
         if (DRY_RUN) {
           log('--- dry-run 拦截说明 ---\n' + note);
